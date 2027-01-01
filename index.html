@@ -105,11 +105,12 @@ const ROLES={sales:['مبيعات',['customers_read','customers_create','custome
  designer:['مصمم',['customers_read','orders_read','design_update']],
  production:['تنفيذ وتركيب',['customers_read','orders_read','production_update']],
  storekeeper:['مخزن ومشتريات',['expenses_read','expenses_create','inventory_read','inventory_manage']],
- manager:['نائب المدير',Object.keys(PERMS)],
+ manager:['نائب المدير',[...Object.keys(PERMS),'finance_read','finance_manage']],
  viewer:['مشاهدة فقط',['customers_read','orders_read','payments_read','expenses_read','inventory_read','activity_read']]};
 
 let me=null, D={}, tab='home', period='today', q='', imonth='', rmode='day', rday='', rmonth='', channel=null, timer=null;
 const can=p=>me&&(me.owner||me.perms.includes(p));
+const canCost=()=>can('finance_read')&&can('finance_manage')&&can('orders_read');
 const name=id=>(D.people.find(p=>p.user_id===id)||{}).full_name||'—';
 const byId=(t,id)=>D[t].find(x=>x.id===id)||((D.gone||{})[t]||[]).find(x=>x.id===id)||{};
 function toast(t){const e=$('#toast');e.textContent=t;e.hidden=false;clearTimeout(e.t);e.t=setTimeout(()=>e.hidden=true,4000)}
@@ -127,6 +128,7 @@ async function load(){
     else if(k==='activity')d[k]=await ok(sb.from('azha_sales_activity').select('*').order('created_at',{ascending:false}).limit(60));
     else d[k]=await all('azha_sales_'+k,k==='purchase_payments'?'paid_at':'created_at');
   }));
+  d.job_costs=canCost()?await all('azha_sales_job_costs','updated_at'):[];
   d.people=await ok(sb.rpc('azha_sales_people'));
   d.members=me.owner?await all('azha_sales_members'):[];
   d.trash=d.jobs.filter(j=>j.archived_at);d.jobs=d.jobs.filter(j=>!j.archived_at);
@@ -197,7 +199,7 @@ const inPeriod=d=>period==='all'||(period==='today'?day(d)===day():day(d).slice(
 const match=(...v)=>!q||v.join(' ').toLowerCase().includes(q.toLowerCase());
 
 /* ---------- views ---------- */
-const TABS=[['home','🏠','الرئيسية',()=>true],['sales','🧾','الطلبيات',()=>can('orders_read')],['inv','🗂️','الفواتير',()=>can('orders_read')],['cust','👥','الزبائن',()=>can('customers_read')],['report','📊','الحسابات',()=>can('orders_read')||can('payments_read')||can('expenses_read')],['buy','🛒','المشتريات',()=>can('expenses_read')],['sup','🚚','الموردين',()=>can('expenses_read')],['exp','💸','المصروفات',()=>can('expenses_read')],['stock','📦','المخزون',()=>can('inventory_read')],['users','🔑','المستخدمين',()=>me.owner]];
+const TABS=[['home','🏠','الرئيسية',()=>true],['sales','🧾','الطلبيات',()=>can('orders_read')],['inv','🗂️','الفواتير',()=>can('orders_read')],['cust','👥','الزبائن',()=>can('customers_read')],['report','📊','الحسابات',()=>can('orders_read')||can('payments_read')||can('expenses_read')],['buy','🛒','المشتريات',()=>can('expenses_read')],['sup','🚚','الموردين',()=>can('expenses_read')],['exp','💸','المصروفات',()=>can('expenses_read')],['stock','📦','المخزون',()=>can('inventory_read')],['profit','💰','التكلفة والربح',canCost],['users','🔑','المستخدمين',()=>me.owner]];
 const act=(a,label,id,cls='')=>`<button type="button" class="${cls}" data-a="${a}" data-id="${esc(id||'')}">${label}</button>`;
 const stat=(l,v,c='')=>`<div class="stat"><span>${l}</span><b class="${c}">${v}</b></div>`;
 const bar=(add,label,allowed)=>`<div class="row card"><input class="grow" id="q" type="search" placeholder="بحث..." value="${esc(q)}">${allowed?act(add,label,'','pri'):''}</div>`;
@@ -285,6 +287,12 @@ report(){
     +table('المصروفات',['البيان','المبلغ','كتبه'],ex.map(e=>[esc(e.title),money(e.amount),esc(name(e.created_by))]));
   return h;
 },
+profit(){
+  const list=D.jobs.filter(j=>{const c=byId('customers',j.customer_id);return j.status!=='cancelled'&&(!imonth||day(j.created_at).startsWith(imonth))&&match(j.job_no,j.title,c.name,c.company,c.phone)});
+  const done_=list.filter(j=>costOf(j.id)),sale=sum(done_,net),cost=sum(done_,j=>costOf(j.id).actual_cost);
+  return `<div class="card row"><input class="grow" id="q" type="search" placeholder="ابحث: رقم الفاتورة أو الزبون" value="${esc(q)}"><input id="imonth" type="month" value="${imonth}" style="width:auto">${imonth?act('allmonths','كل الشهور'):''}</div><div class="grid">${stat('بيع الفواتير المحسوبة',money(sale))}${stat('تكلفتها',money(cost),'red')}${stat('صافي الربح',money(sale-cost),sale-cost<0?'red':'ok')}${stat('فواتير بدون تكلفة',list.length-done_.length)}</div>`+
+    (list.map(j=>{const c=byId('customers',j.customer_id),k=costOf(j.id),g=k?r3(net(j)-k.actual_cost):0;return `<div class="card" data-a="cost" data-id="${j.id}"><div class="row"><b class="grow">${j.job_no} — ${esc(c.company||c.name)}</b><b>${money(net(j))}</b></div><div class="row"><span class="grow mute">${day(j.created_at)} · ${esc(j.title)}</span>${k?`<b class="${g<0?'red':'ok'}">ربح ${money(g)}</b>`:'<span class="tag">اكتب التكلفة</span>'}</div></div>`}).join('')||empty);
+},
 users(){
   return `<div class="card row"><span class="grow">كل موظف يدخل باسمه ورقمه السري، وكل ما يسجله ينحفظ باسمه.</span>${act('newuser','+ مستخدم','','pri')}</div>`+
     (D.members.map(m=>`<div class="card row"><div class="grow"><b>${esc(m.full_name)}</b><div class="mute">${esc(m.username)} · ${(ROLES[m.role]||[m.role])[0]} · ${m.active?'مفعّل':'موقوف'}</div></div>${act('edituser','✏️ تعديل',m.user_id)}${act('deluser','🗑️ حذف',m.user_id,'bad')}</div>`).join('')||empty);
@@ -302,6 +310,7 @@ document.addEventListener('change',e=>{if(e.target.id==='imonth'){imonth=e.targe
   if(e.target.id==='rdate'&&e.target.value){if(rmode==='day')rday=e.target.value;else rmonth=e.target.value;render()}});
 
 /* ---------- forms ---------- */
+const costOf=id=>D.job_costs.find(c=>c.job_id===id);
 const inp=(n,l,extra='')=>`<label>${l}<input name="${n}" ${extra}></label>`;
 const dec='inputmode="decimal"';
 const sel=(n,l,opts,cur)=>`<label>${l}<select name="${n}">${Object.entries(opts).map(([k,v])=>`<option value="${esc(k)}" ${k===cur?'selected':''}>${esc(v)}</option>`).join('')}</select></label>`;
@@ -359,11 +368,15 @@ function readLines(form,strict){
 function totals(){
   const f=$('#dlg form');if(!f||!f.querySelector('#lines'))return;
   const t=sum(readLines(f),l=>l.amount)-(num(f.elements.discount?.value)||0);
-  f.querySelector('#total').textContent='الإجمالي: '+money(t);
+  const full=f.elements.full,down=f.elements.down;
+  if(down){if(full.checked)down.value=Math.max(0,r3(t-(Number(full.dataset.paid)||0)))||'';down.readOnly=full.checked}
+  const got=(Number(full?.dataset.paid)||0)+(num(down?.value)||0);
+  f.querySelector('#total').textContent='الإجمالي: '+money(t)+(down&&got>0?' · المدفوع: '+money(got)+' · الباقي: '+money(t-got):'');
 }
 $('#dlg').addEventListener('input',e=>{
   const l=e.target.closest('.line'),n=e.target.name;
   if(l&&(n==='price'||n==='total'))l.dataset.basis=n;
+  if(e.target.closest('#costs')){costCalc();return}
   if(l&&n==='type'&&l.querySelector('[name=area]'))l.querySelector('[name=area]').checked=AREA.includes(e.target.value);
   totals();
 });
@@ -373,12 +386,13 @@ const who=(list,field,label)=>sel(field,label,{'':'— جديد —',...Object.f
 function newJob(forId,old){
   const cur=old?old.customer_id:forId,lines0=old&&(old.details.lines||[]).length?old.details.lines:[null];
   const val=x=>x?` value="${esc(x)}"`:'';
-  open(old?'تعديل '+old.job_no:'طلبية جديدة',`<label>الزبون<select name="cid"><option value="">➕ زبون جديد</option>${D.customers.map(c=>`<option value="${c.id}" ${c.id===cur?'selected':''}>${esc((c.company?c.company+' — ':'')+c.name+(c.phone?' · '+c.phone:''))}</option>`).join('')}</select></label><input id="cfind" type="search" placeholder="🔍 فتّش عن زبون قديم بالاسم أو الشركة أو الهاتف" style="margin-bottom:8px"><div id="chist"></div><div class="cols" id="newc">${inp('cname','اسم الزبون')}${inp('ccompany','الشركة / المحل')}${inp('cphone','الهاتف','type="tel"')}${inp('caddr','العنوان')}</div><div id="lines">${lines0.map(saleLine).join('')}</div>${act('addsale','+ صنف')}<div class="cols">${inp('discount','الخصم',dec+val(old&&Number(old.discount_total)))}${!old&&can('payments_create')?inp('down','العربون المدفوع',dec)+sel('method','طريقة الدفع',METHOD):''}${inp('due','موعد التسليم','type="date"'+val(old&&old.due_date))}</div>${inp('notes','ملاحظات (العنوان، التركيب...)',val(old&&old.notes))}<h3 id="total"></h3>`,
+  open(old?'تعديل '+old.job_no:'طلبية جديدة',`<label>الزبون<select name="cid"><option value="">➕ زبون جديد</option>${D.customers.map(c=>`<option value="${c.id}" ${c.id===cur?'selected':''}>${esc((c.company?c.company+' — ':'')+c.name+(c.phone?' · '+c.phone:''))}</option>`).join('')}</select></label><input id="cfind" type="search" placeholder="🔍 فتّش عن زبون قديم بالاسم أو الشركة أو الهاتف" style="margin-bottom:8px"><div id="chist"></div><div class="cols" id="newc">${inp('cname','اسم الزبون')}${inp('ccompany','الشركة / المحل')}${inp('cphone','الهاتف','type="tel"')}${inp('caddr','العنوان')}</div><div id="lines">${lines0.map(saleLine).join('')}</div>${act('addsale','+ صنف')}<div class="cols">${inp('discount','الخصم',dec+val(old&&Number(old.discount_total)))}${can('payments_create')&&can('payments_read')?inp('down',old?'دفعة جديدة (مدفوع قبل '+money(paid(old))+')':'المدفوع (عربون أو دفعة)',dec)+sel('method','طريقة الدفع',METHOD)+`<label class="row"><input type="checkbox" name="full" style="width:auto;min-height:0" ${old?`data-paid="${paid(old)}"`:''}> خالص (دفع الكل)</label>`:''}${inp('due','موعد التسليم','type="date"'+val(old&&old.due_date))}</div>${inp('notes','ملاحظات (العنوان، التركيب...)',val(old&&old.notes))}<h3 id="total"></h3>`,
   async(f,form)=>{
     const lines=readLines(form,true);if(!lines.length)throw Error('أضف صنف.');
     const subtotal=sum(lines,l=>l.amount),discount=r3(num(f.discount.value)||0),down=r3(num(f.down?.value)||0);
     if(discount<0||discount>subtotal)throw Error('الخصم غير صحيح.');
     if(down<0||down>r3(subtotal-discount))throw Error(subtotal?'العربون أكبر من قيمة الفاتورة.':'باش تسجل عربون لازم تكتب السعر.');
+    if(old&&down>0&&r3(down+paid(old))>r3(subtotal-discount))throw Error('الدفعة أكبر من الباقي على الفاتورة.');
     if(old&&paid(old)>r3(subtotal-discount))throw Error('المدفوع على الفاتورة '+money(paid(old))+' وهو أكبر من الإجمالي الجديد. ألغِ دفعة من تفاصيل الفاتورة أولاً.');
     let cid=f.cid.value;
     const phone=f.cphone.value.trim(),same=!cid&&phone&&D.customers.find(c=>c.phone===phone);
@@ -391,7 +405,10 @@ function newJob(forId,old){
     }
     const title=(lines[0].type+(lines[0].desc?' — '+lines[0].desc:'')+(lines.length>1?` (+${lines.length-1})`:'')).slice(0,240);
     const row={customer_id:cid,title,category:lines[0].type,details:{...(old?old.details:{}),lines},sale_total:subtotal,discount_total:discount,due_date:f.due.value||null,notes:f.notes.value.trim()};
-    if(old){await setJob(old.id,row);return ()=>invoiceView(old.id)}
+    if(old){await setJob(old.id,row);
+      if(down>0)try{await ins('payments',{job_id:old.id,amount:down,method:f.method.value})}
+        catch(x){toast('انحفظ التعديل لكن الدفعة ما تسجلتش: سجلها من زر استلام دفعة.')}
+      return ()=>invoiceView(old.id)}
     const j=await ins('jobs',row);
     if(down>0)try{await ins('payments',{job_id:j.id,amount:down,method:f.method.value})}
       catch(x){toast('انحفظت الفاتورة '+j.job_no+' لكن العربون ما تسجلش: سجّله من داخل الفاتورة.')}
@@ -407,7 +424,7 @@ async function setJob(id,row){
   if(!d.length)throw Error('ليست لديك صلاحية.');
 }
 const canDelete=()=>can('orders_update')&&can('payments_void');
-const jobTools=j=>(can('orders_update')&&can('customers_read')?act('editjob','✏️ تعديل',j.id):'')+(canDelete()?act('deljob','🗑️ حذف',j.id,'bad'):'');
+const jobTools=j=>(canCost()&&j.status!=='cancelled'?act('cost','💰 التكلفة والربح',j.id):'')+(can('orders_update')&&can('customers_read')?act('editjob','✏️ تعديل',j.id):'')+(canDelete()?act('deljob','🗑️ حذف',j.id,'bad'):'');
 async function delJob(id){
   const j=byId('jobs',id),got=can('payments_read')?paid(j):0;
   if(!confirm('حذف الفاتورة '+j.job_no+'؟ تمشي لسلة المحذوفات وتقدر ترجعها.'+(got>0?'\n\nتنبيه: فيها دفعات '+money(got)+'، بتنشال من الحسابات لين ترجعها.':'')))return;
@@ -484,6 +501,7 @@ function userForm(uid){
     ${sel('role','الوظيفة',Object.fromEntries(Object.entries(ROLES).map(([k,v])=>[k,v[0]])),role)}<div id="perms" class="grid">${boxes(m?m.permissions:ROLES[role][1])}</div>${m?sel('active','الحالة',{1:'مفعّل',0:'موقوف'},m.active?'1':'0'):''}`,
   async(f,form)=>{
     const permissions=[...form.querySelectorAll('[name=perm]:checked')].map(x=>x.value);
+    if(f.role.value==='manager')permissions.push('finance_read','finance_manage');
     if(m)return ok(sb.from('azha_sales_members').update({role:f.role.value,permissions,active:f.active.value==='1',updated_at:new Date().toISOString()}).eq('user_id',uid));
     const username=f.user.value.normalize('NFC').trim().toLowerCase(),full=f.full.value.trim();
     const find=async()=>(await ok(sb.from('azha_staff').select('user_id').eq('username',username)))[0];
@@ -508,7 +526,7 @@ const F={
     f=>ins('materials',{sku:'M-'+Date.now().toString(36).toUpperCase(),name:f.name.value.trim(),unit:f.unit.value.trim(),reorder_level:Math.max(0,num(f.low.value)||0)})),
   move:id=>open('حركة: '+esc(byId('materials',id).name),sel('type','النوع',{in:'دخول للمخزن',out:'خروج من المخزن'})+inp('qty','الكمية',dec+' required')+inp('notes','ملاحظة'),
     f=>ins('stock_movements',{material_id:id,movement_type:f.type.value,quantity:need(f.qty.value),notes:f.notes.value.trim()})),
-  newjob:()=>newJob(),newjobfor:id=>newJob(id),editjob:id=>newJob(null,byId('jobs',id)),deljob:delJob,restorejob:restoreJob,trash:binView,
+  newjob:()=>newJob(),newjobfor:id=>newJob(id),editjob:id=>newJob(null,byId('jobs',id)),deljob:delJob,restorejob:restoreJob,trash:binView,payinv:payInv,cost:costView,
   editcust:editCust,delcust:delCust,editsup:editSup,delsup:delSup,moves:movesView,editmove:editMove,delmove:delMove,deluser:delUser,restore,editmat:editMat,delmat:delMat,
   editexp:editExp,delexp:delExp,editbuy:id=>newBuy(byId('purchases',id)),delbuy:delBuy,
   editpay:id=>editPayment('payments',id),delpay:id=>delPayment('payments',id,'job_id',jobView),
@@ -531,8 +549,8 @@ async function invoicePages(id){
     const cv=document.createElement('canvas');cv.width=2048;cv.height=2896;const x=cv.getContext('2d');x.scale(2,2);
     const text=(v,px,py,max,size=23,align='center',color='#171717',bold=true)=>{x.textAlign=align;x.textBaseline='middle';x.direction='rtl';x.fillStyle=color;do{x.font=(bold?'bold ':'')+size+'px Arial,sans-serif';if(x.measureText(String(v)).width<=max)break;size--}while(size>12);x.fillText(String(v),px,py,max)};
     const last=off+PER>=rows.length;
-    if(bg){x.drawImage(bg,0,0,1024,1448);text(j.job_no,389,259,206,26);text(day(j.created_at).split('-').reverse().join('/'),105,323,135);text(c.company||c.name,810,323,540,25,'right');
-      text((c.company?'المسؤول: '+c.name+' ':'')+(c.phone||''),980,292,690,17,'right');}
+    if(bg){x.drawImage(bg,0,0,1024,1448);text(j.job_no,389,274,206,26);text(day(j.created_at).split('-').reverse().join('/'),105,323,135);text(c.company||c.name,810,323,540,25,'right');
+      text((c.company?'المسؤول: '+c.name+' ':'')+(c.phone||''),980,276,690,17,'right');}
     else{x.fillStyle='#fff';x.fillRect(0,0,1024,1448);x.fillStyle='#3a1420';x.fillRect(0,0,1024,160);x.fillStyle='#c79a4b';x.fillRect(0,160,1024,7);
       if(logo){x.fillStyle='#fff';x.fillRect(870,25,110,110);x.drawImage(logo,875,30,100,100)}
       text('أزهى للدعاية والإعلان',845,65,500,40,'right','#fff');text('فاتورة مبيعات',845,115,300,26,'right','#c79a4b');
@@ -556,7 +574,7 @@ async function invoicePages(id){
 }
 async function invoiceView(id){
   const j=byId('jobs',id),c=byId('customers',j.customer_id),pages=await invoicePages(id);
-  open('فاتورة '+j.job_no+' — '+esc(c.company||c.name),`<div class="row" style="margin:8px 0">${act('printinv','🖨 طباعة الفاتورة','','pri')}${act('shareinv','📤 إرسال / حفظ',j.job_no)}${act('print','إيصال',id)}${act('job','تفاصيل ودفعات',id)}${jobTools(j)}</div><div class="pages">${pages.map(p=>`<img class="sheet" alt="فاتورة" src="${p.toDataURL('image/jpeg',.92)}">`).join('')}</div>`,null);
+  open('فاتورة '+j.job_no+' — '+esc(c.company||c.name),`<div class="row" style="margin:8px 0">${act('printinv','🖨 طباعة الفاتورة','','pri')}${act('shareinv','📤 إرسال / حفظ',j.job_no)}${act('print','إيصال',id)}${act('job','تفاصيل ودفعات',id)}${can('payments_create')&&can('payments_read')&&j.status!=='cancelled'&&net(j)>paid(j)?act('payinv','💵 استلام دفعة',id):''}${jobTools(j)}</div><div class="pages">${pages.map(p=>`<img class="sheet" alt="فاتورة" src="${p.toDataURL('image/jpeg',.92)}">`).join('')}</div>`,null);
 }
 async function shareInvoice(no){
   const files=await Promise.all([...document.querySelectorAll('#dlg .sheet')].map(async(i,n)=>new File([await(await fetch(i.src)).blob()],`${no}-${n+1}.jpg`,{type:'image/jpeg'})));
@@ -641,6 +659,47 @@ async function restore(ref){
   }
   toast('تم الاسترجاع');await load();binView();
 }
+/* cost sheet: owner and deputy only, never part of the customer's invoice or receipt */
+const lineKey=l=>(l.type||'')+'|'+(l.desc||'');
+const costRow=(i,label,qty,sale,c,extra)=>`<div class="line cost" data-basis="${c.mode==='total'?'total':'price'}" data-qty="${qty}" data-sale="${sale??''}" data-key="${esc(c.key||'')}" ${extra?'data-extra="1"':''}>${extra?inp('cdesc','مصروف على الشغل (نقل، تركيب، عمالة...)',`value="${esc(c.desc||'')}"`):`<b>${label}</b><div class="mute">الكمية ${qty} · بعناه ${sale===null?'بدون سعر':money(sale)}</div>`}<div class="cols two">${extra?'':inp('price','تكلفة الواحدة',dec+` value="${c.unit??''}"`)}${inp('total',extra?'المبلغ':'أو التكلفة كلها',dec+` value="${c.total??''}"`)}</div><div class="row"><b class="grow lt"></b>${extra?act('delline','حذف','','bad'):''}</div></div>`;
+function costCalc(strict){
+  const box=$('#costs');if(!box)return;
+  let total=0,missing=0;
+  const items=[...box.querySelectorAll('.cost')].map(el=>{
+    const f=n=>el.querySelector(`[name=${n}]`),extra=!!el.dataset.extra,qty=Number(el.dataset.qty)||1;
+    const byTotal=extra||el.dataset.basis==='total',src=f(byTotal?'total':'price'),raw=src.value.trim(),n=num(raw),has=!!raw&&n>=0;
+    if(strict&&raw&&!(n>=0))throw Error('في تكلفة مكتوبة مش رقم صحيح.');
+    const cost=has?r3(byTotal?n:n*qty):null,unit=has?r3(byTotal?n/qty:n):null;
+    if(!extra)f(byTotal?'price':'total').value=has?(byTotal?unit:cost):'';
+    const sale=el.dataset.sale===''?null:Number(el.dataset.sale);
+    el.querySelector('.lt').innerHTML=cost===null?'':extra?money(cost):sale===null?'التكلفة '+money(cost):`ربح البند: <span class="${sale-cost<0?'red':'ok'}">${money(sale-cost)}</span>`;
+    if(cost===null){if(!extra)missing++}else total=r3(total+cost);
+    return{key:el.dataset.key,extra,desc:extra?f('cdesc').value.trim():'',unit:extra?null:unit,total:cost,mode:byTotal?'total':'unit'};
+  });
+  const sale=Number(box.dataset.net),g=r3(sale-total);
+  $('#profit').innerHTML=`<div class="grid">${stat('البيع (بعد الخصم)',money(sale))}${stat('التكلفة',money(total),'red')}${stat('صافي الربح',money(g),g<0?'red':'ok')}</div>${missing?`<p class="red">باقي ${missing} بند بدون تكلفة، فالربح مش كامل.</p>`:''}`;
+  return{items:items.filter(x=>x.total!==null),total};
+}
+async function costView(id){
+  const j=byId('jobs',id),c=byId('customers',j.customer_id),lines=j.details.lines||[],saved=[...(costOf(id)?.cost_breakdown||[])],pages=await invoicePages(id);
+  // match saved costs to lines by description first, then by position
+  const got=lines.map(l=>{const n=saved.findIndex(x=>x&&!x.extra&&x.key===lineKey(l));if(n<0)return null;const x=saved[n];saved[n]=null;return x});
+  const rest=saved.filter(Boolean),spare=rest.filter(x=>!x.extra);
+  got.forEach((x,i)=>{if(!x&&spare.length)got[i]=spare.shift()});
+  const rows=lines.map((l,i)=>costRow(i,lineText(l),l.qty*(l.area&&l.w&&l.h?l.w*l.h:1),l.price===null?null:l.amount,{...(got[i]||{}),key:lineKey(l)})).join('');
+  const extras=rest.filter(x=>x.extra).map(x=>costRow(0,'',1,null,x,true)).join('');
+  open('💰 '+j.job_no+' — '+esc(c.company||c.name),`<div class="pages">${pages.map(p=>`<img alt="فاتورة الزبون" src="${p.toDataURL('image/jpeg',.9)}">`).join('')}</div><h3>بيانات الطلبية</h3><p class="mute">${esc(c.name)}${c.phone?' · '+esc(c.phone):''} · كتبها ${esc(name(j.created_by))} · ${when(j.created_at)}</p>${linesTable(lines)}<p><b>بعنا بـ ${money(net(j))}</b>${Number(j.discount_total)?' (بعد خصم '+money(j.discount_total)+')':''}</p><h3>التكلفة (ما تطلعش للزبون ولا للموظف)</h3><div id="costs" data-net="${net(j)}">${rows}<div id="extras">${extras}</div></div>${act('addcost','+ مصروف آخر على الشغل')}${inp('cnotes','ملاحظات',`value="${esc(costOf(id)?.notes||'')}"`)}<div id="profit"></div>`,
+  async f=>{
+    const r=costCalc(true);
+    await ok(sb.from('azha_sales_job_costs').upsert({job_id:id,actual_cost:r.total,cost_breakdown:r.items,notes:f.cnotes.value.trim(),updated_by:me.id,updated_at:new Date().toISOString()}));
+  });
+  costCalc();
+}
+function payInv(id){
+  const j=byId('jobs',id),rest=r3(net(j)-paid(j));
+  open('دفعة على '+j.job_no,`<p>الإجمالي ${money(net(j))} · المدفوع ${money(paid(j))} · <b class="red">الباقي ${money(rest)}</b></p><p class="mute">المبلغ مكتوب فيه الباقي كله، غيّره لو دفع جزء.</p>${payForm(rest)}`,
+  async f=>{await ins('payments',{job_id:id,amount:need(f.amount.value),method:f.method.value});return ()=>invoiceView(id)});
+}
 function binView(){
   const g=D.gone,back=(t,x,key='id')=>!x.voided_at&&RESTORE[t]()?act('restore','↩️ استرجاع',t+':'+x[key],'pri'):'';
   const list=(t,label,val,key)=>g[t].map(x=>[label(x),val?val(x):'',back(t,x,key)]);
@@ -665,7 +724,8 @@ document.addEventListener('click',async e=>{
     else if(a==='period'){period=id;render()}
     else if(a==='close')$('#dlg').close();
     else if(a==='addsale'||a==='addbuy'){$('#lines').insertAdjacentHTML('beforeend',a==='addsale'?saleLine():buyLine());totals()}
-    else if(a==='delline'){b.closest('.line').remove();totals()}
+    else if(a==='delline'){b.closest('.line').remove();totals();costCalc()}
+    else if(a==='addcost'){$('#extras').insertAdjacentHTML('beforeend',costRow(0,'',1,null,{},true));costCalc()}
     else if(a==='print')print_(id);
     else if(a==='goinv'){tab='inv';q='';render()}
     else if(a==='allmonths'){imonth='';render()}
