@@ -238,7 +238,7 @@ buy(){
 },
 exp(){
   return bar('newexp','+ مصروف',can('expenses_create'))+(D.expenses.filter(e=>match(e.title,e.category,name(e.created_by))).map(e=>
-    `<div class="card ${e.voided_at?'void':''}"><div class="row"><b class="grow">${esc(e.title)}</b><b>${money(e.amount)}</b></div><div class="row"><span class="grow mute">${esc(e.category)} · ${METHOD[e.method]} · ${e.expense_date} · كتبه ${esc(name(e.created_by))}</span></div>${tools((can('expenses_manage')?act('editexp','✏️ تعديل',e.id):'')+(can('expenses_manage')?act('delexp','🗑️ حذف',e.id,'bad'):''))}</div>`).join('')||empty);
+    `<div class="card ${e.voided_at?'void':''}"><div class="row"><b class="grow">${esc(e.title)}</b><b>${money(e.amount)}</b></div><div class="row"><span class="grow mute">${QTY.test(e.notes)?esc(e.notes)+' · ':''}${esc(e.category)} · ${METHOD[e.method]} · ${e.expense_date} · كتبه ${esc(name(e.created_by))}</span></div>${tools((can('expenses_manage')?act('editexp','✏️ تعديل',e.id):'')+(can('expenses_manage')?act('delexp','🗑️ حذف',e.id,'bad'):''))}</div>`).join('')||empty);
 },
 inv(){
   const list=D.jobs.filter(j=>{const c=byId('customers',j.customer_id);return j.status!=='cancelled'&&(!imonth||day(j.created_at).startsWith(imonth))&&match(j.job_no,j.title,c.name,c.company,c.phone)});
@@ -337,20 +337,15 @@ const saleLine=l=>{
   const auto=l.area===undefined&&!l.desc&&!l.w;
   const priced=l.price!==null&&l.price!==undefined;
   return `<div class="line" data-basis="${basis}">${sel('type','الصنف',Object.fromEntries([...new Set([...TYPES,l.type])].map(t=>[t,t])),l.type)}${inp('desc','الوصف (المقاس، الخامة، اللون...)',v('desc',l.desc))}<div class="cols">${inp('w','العرض (اختياري)',dec+v('w',l.w||''))}${inp('h','الارتفاع (اختياري)',dec+v('h',l.h||''))}${inp('qty','الكمية',dec+v('qty',l.qty))}</div><label class="row areabox"><input type="checkbox" name="area" style="width:auto;min-height:0" ${(auto?AREA.includes(l.type):area)?'checked':''}> السعر للمتر المربع (المقاس بالمتر)</label><div class="cols two">${inp('price','سعر الوحدة',dec+v('price',priced?l.price:''))}${inp('total','أو السعر الإجمالي',dec+v('total',priced?l.amount:''))}</div><div class="mute">اكتب واحد منهم والثاني ينحسب بروحه. تقدر تخليهم فاضيين.</div><div class="row"><b class="grow lt"></b>${act('delline','حذف','','bad')}</div></div>`};
-const buyLine=l=>`<div class="line">${inp('desc','الصنف / الخامة',`value="${esc(l?.desc??'')}"`)}<div class="cols">${inp('qty','الكمية',dec+` value="${esc(l?.qty??1)}"`)}${inp('price','سعر الوحدة',dec+` value="${esc(l?.price??'')}"`)}</div><div class="row"><b class="grow lt"></b>${act('delline','حذف','','bad')}</div></div>`;
+const priceBox=(price,total,unitName='سعر الوحدة',totalName='أو السعر الإجمالي')=>`<div class="cols two">${inp('price',unitName,dec+` value="${esc(price??'')}"`)}${inp('total',totalName,dec+` value="${esc(total??'')}"`)}</div><div class="mute">اكتب واحد منهم والثاني ينحسب بروحه.</div>`;
+const buyLine=l=>`<div class="line" data-basis="${l?.mode==='total'?'total':'price'}">${inp('desc','الصنف / الخامة',`value="${esc(l?.desc??'')}"`)}${inp('qty','الكمية',dec+` value="${esc(l?.qty??1)}"`)}${priceBox(l?.price,l?.amount)}<div class="row"><b class="grow lt"></b>${act('delline','حذف','','bad')}</div></div>`;
 function readLines(form,strict){
   return [...form.querySelectorAll('#lines .line')].map(el=>{
     const f=n=>el.querySelector(`[name=${n}]`);
     const g=n=>(f(n)||{}).value||'';
     const w=num(g('w'))||0,h=num(g('h'))||0,qty=num(g('qty'));
-    if(!f('total')){
-      const price=num(g('price')),amount=r3((qty||0)*(price||0));
-      el.querySelector('.lt').textContent=money(amount);
-      if(strict&&!(qty>0&&price>=0&&g('price').trim()))throw Error('أكمل العدد والسعر في كل صنف.');
-      return{type:g('type'),desc:g('desc').trim(),w,h,qty,price,amount};
-    }
-    const sized=w>0&&h>0,area=sized&&f('area').checked,k=(qty||0)*(area?w*h:1);
-    el.querySelector('.areabox').hidden=!sized;
+    const buy=!f('area'),sized=!buy&&w>0&&h>0,area=sized&&f('area').checked,k=(qty||0)*(area?w*h:1);
+    if(!buy)el.querySelector('.areabox').hidden=!sized;
     const byTotal=el.dataset.basis==='total',src=f(byTotal?'total':'price'),out=f(byTotal?'price':'total');
     const raw=src.value.trim(),n=num(raw),has=!!raw&&n>=0;
     const amount=has?r3(byTotal?n:k*n):0;
@@ -361,6 +356,7 @@ function readLines(form,strict){
     if(strict){
       if(!(qty>0))throw Error('الكمية لازم تكون أكبر من صفر.');
       if(raw&&!(n>=0))throw Error('السعر المكتوب مش رقم صحيح.');
+      if(buy&&!has)throw Error('اكتب سعر الوحدة أو الإجمالي لكل صنف.');
     }
     return{type:g('type'),desc:g('desc').trim(),w,h,area,qty,price,amount,mode:byTotal?'total':'unit'};
   });
@@ -377,6 +373,7 @@ $('#dlg').addEventListener('input',e=>{
   const l=e.target.closest('.line'),n=e.target.name;
   if(l&&(n==='price'||n==='total'))l.dataset.basis=n;
   if(e.target.closest('#costs')){costCalc();return}
+  if(e.target.closest('#xp')){expCalc();return}
   if(l&&n==='type'&&l.querySelector('[name=area]'))l.querySelector('[name=area]').checked=AREA.includes(e.target.value);
   totals();
 });
@@ -520,8 +517,8 @@ const F={
     f=>ins('customers',{name:f.name.value.trim(),company:f.company.value.trim(),phone:f.phone.value.trim(),address:f.address.value.trim()})),
   newsup:()=>open('مورد جديد',inp('name','الاسم','required minlength="2"')+inp('phone','الهاتف','type="tel"')+inp('notes','ملاحظات'),
     f=>ins('suppliers',{name:f.name.value.trim(),phone:f.phone.value.trim(),notes:f.notes.value.trim()})),
-  newexp:()=>open('مصروف',inp('title','البيان','required minlength="2"')+inp('amount','المبلغ',dec+' required')+sel('category','النوع',Object.fromEntries(['إيجار','مرتبات','كهرباء وإنترنت','نقل ووقود','صيانة آلات','تركيب','أخرى'].map(x=>[x,x])),'أخرى')+sel('method','الطريقة',METHOD)+inp('date','التاريخ',`type="date" value="${day()}" required`),
-    f=>ins('expenses',{title:f.title.value.trim(),amount:need(f.amount.value),category:f.category.value,method:f.method.value,expense_date:f.date.value})),
+  newexp:()=>open('مصروف',inp('title','البيان','required minlength="2"')+expFields()+sel('category','النوع',Object.fromEntries(['إيجار','مرتبات','كهرباء وإنترنت','نقل ووقود','صيانة آلات','تركيب','أخرى'].map(x=>[x,x])),'أخرى')+sel('method','الطريقة',METHOD)+inp('date','التاريخ',`type="date" value="${day()}" required`),
+    f=>ins('expenses',{title:f.title.value.trim(),...expValues(f),category:f.category.value,method:f.method.value,expense_date:f.date.value})),
   newmat:()=>open('خامة جديدة',inp('name','الاسم (فليكس، أكريليك، حديد...)','required minlength="2"')+inp('unit','الوحدة','value="متر" required')+inp('low','نبهني لما يوصل إلى',dec),
     f=>ins('materials',{sku:'M-'+Date.now().toString(36).toUpperCase(),name:f.name.value.trim(),unit:f.unit.value.trim(),reorder_level:Math.max(0,num(f.low.value)||0)})),
   move:id=>open('حركة: '+esc(byId('materials',id).name),sel('type','النوع',{in:'دخول للمخزن',out:'خروج من المخزن'})+inp('qty','الكمية',dec+' required')+inp('notes','ملاحظة'),
@@ -617,8 +614,8 @@ function editMat(id){const m=byId('materials',id);open('تعديل الخامة'
   f=>upd('materials',id,{name:f.name.value.trim(),unit:f.unit.value.trim(),reorder_level:Math.max(0,num(f.low.value)||0),updated_at:new Date().toISOString()}))}
 function editExp(id){
   const x=byId('expenses',id),cats=[...new Set(['إيجار','مرتبات','كهرباء وإنترنت','نقل ووقود','صيانة آلات','تركيب','أخرى',x.category])];
-  open('تعديل المصروف',inp('title','البيان',`required minlength="2" value="${esc(x.title)}"`)+inp('amount','المبلغ',dec+` required value="${x.amount}"`)+sel('category','النوع',Object.fromEntries(cats.map(c=>[c,c])),x.category)+sel('method','الطريقة',METHOD,x.method)+inp('date','التاريخ',`type="date" value="${x.expense_date}" required`),
-  f=>upd('expenses',id,{title:f.title.value.trim(),amount:need(f.amount.value),category:f.category.value,method:f.method.value,expense_date:f.date.value}));
+  open('تعديل المصروف',inp('title','البيان',`required minlength="2" value="${esc(x.title)}"`)+expFields(x)+sel('category','النوع',Object.fromEntries(cats.map(c=>[c,c])),x.category)+sel('method','الطريقة',METHOD,x.method)+inp('date','التاريخ',`type="date" value="${x.expense_date}" required`),
+  f=>upd('expenses',id,{title:f.title.value.trim(),...expValues(f,x.notes||''),category:f.category.value,method:f.method.value,expense_date:f.date.value}));
 }
 function editPayment(t,id){
   const p=byId(t,id),key=t==='payments'?'job_id':'purchase_id';
@@ -661,20 +658,20 @@ async function restore(ref){
 }
 /* cost sheet: owner and deputy only, never part of the customer's invoice or receipt */
 const lineKey=l=>(l.type||'')+'|'+(l.desc||'');
-const costRow=(i,label,qty,sale,c,extra)=>`<div class="line cost" data-basis="${c.mode==='total'?'total':'price'}" data-qty="${qty}" data-sale="${sale??''}" data-key="${esc(c.key||'')}" ${extra?'data-extra="1"':''}>${extra?inp('cdesc','مصروف على الشغل (نقل، تركيب، عمالة...)',`value="${esc(c.desc||'')}"`):`<b>${label}</b><div class="mute">الكمية ${qty} · بعناه ${sale===null?'بدون سعر':money(sale)}</div>`}<div class="cols two">${extra?'':inp('price','تكلفة الواحدة',dec+` value="${c.unit??''}"`)}${inp('total',extra?'المبلغ':'أو التكلفة كلها',dec+` value="${c.total??''}"`)}</div><div class="row"><b class="grow lt"></b>${extra?act('delline','حذف','','bad'):''}</div></div>`;
+const costRow=(i,label,qty,sale,c,extra)=>`<div class="line cost" data-basis="${c.mode==='total'?'total':'price'}" data-qty="${qty}" data-sale="${sale??''}" data-key="${esc(c.key||'')}" ${extra?'data-extra="1"':''}>${extra?inp('cdesc','مصروف على الشغل (نقل، تركيب، عمالة...)',`value="${esc(c.desc||'')}"`)+inp('cqty','الكمية',dec+` value="${esc(c.qty??1)}"`):`<b>${label}</b><div class="mute">الكمية ${qty} · بعناه ${sale===null?'بدون سعر':money(sale)}</div>`}${priceBox(c.unit??(extra?c.total:''),c.total,'تكلفة الواحدة','أو التكلفة كلها')}<div class="row"><b class="grow lt"></b>${extra?act('delline','حذف','','bad'):''}</div></div>`;
 function costCalc(strict){
   const box=$('#costs');if(!box)return;
   let total=0,missing=0;
   const items=[...box.querySelectorAll('.cost')].map(el=>{
-    const f=n=>el.querySelector(`[name=${n}]`),extra=!!el.dataset.extra,qty=Number(el.dataset.qty)||1;
-    const byTotal=extra||el.dataset.basis==='total',src=f(byTotal?'total':'price'),raw=src.value.trim(),n=num(raw),has=!!raw&&n>=0;
+    const f=n=>el.querySelector(`[name=${n}]`),extra=!!el.dataset.extra,qty=(extra?num(f('cqty').value):Number(el.dataset.qty))||1;
+    const byTotal=el.dataset.basis==='total',src=f(byTotal?'total':'price'),raw=src.value.trim(),n=num(raw),has=!!raw&&n>=0;
     if(strict&&raw&&!(n>=0))throw Error('في تكلفة مكتوبة مش رقم صحيح.');
     const cost=has?r3(byTotal?n:n*qty):null,unit=has?r3(byTotal?n/qty:n):null;
-    if(!extra)f(byTotal?'price':'total').value=has?(byTotal?unit:cost):'';
+    f(byTotal?'price':'total').value=has?(byTotal?unit:cost):'';
     const sale=el.dataset.sale===''?null:Number(el.dataset.sale);
     el.querySelector('.lt').innerHTML=cost===null?'':extra?money(cost):sale===null?'التكلفة '+money(cost):`ربح البند: <span class="${sale-cost<0?'red':'ok'}">${money(sale-cost)}</span>`;
     if(cost===null){if(!extra)missing++}else total=r3(total+cost);
-    return{key:el.dataset.key,extra,desc:extra?f('cdesc').value.trim():'',unit:extra?null:unit,total:cost,mode:byTotal?'total':'unit'};
+    return{key:el.dataset.key,extra,desc:extra?f('cdesc').value.trim():'',qty,unit,total:cost,mode:byTotal?'total':'unit'};
   });
   const sale=Number(box.dataset.net),g=r3(sale-total);
   $('#profit').innerHTML=`<div class="grid">${stat('البيع (بعد الخصم)',money(sale))}${stat('التكلفة',money(total),'red')}${stat('صافي الربح',money(g),g<0?'red':'ok')}</div>${missing?`<p class="red">باقي ${missing} بند بدون تكلفة، فالربح مش كامل.</p>`:''}`;
@@ -700,6 +697,17 @@ function payInv(id){
   open('دفعة على '+j.job_no,`<p>الإجمالي ${money(net(j))} · المدفوع ${money(paid(j))} · <b class="red">الباقي ${money(rest)}</b></p><p class="mute">المبلغ مكتوب فيه الباقي كله، غيّره لو دفع جزء.</p>${payForm(rest)}`,
   async f=>{await ins('payments',{job_id:id,amount:need(f.amount.value),method:f.method.value});return ()=>invoiceView(id)});
 }
+const QTY=/^الكمية ([\d.]+) × ([\d.]+)$/;
+const expFields=x=>{const m=QTY.exec(x?.notes||'');return `<div class="line" id="xp" data-basis="${m?'price':'total'}">${inp('qty','الكمية',dec+` value="${m?m[1]:1}"`)}${priceBox(m?m[2]:x?.amount,x?.amount,'سعر الوحدة','أو المبلغ الإجمالي')}</div>`};
+function expCalc(){
+  const b=$('#xp');if(!b)return;
+  const f=n=>b.querySelector(`[name=${n}]`),byTotal=b.dataset.basis==='total',q=num(f('qty').value),raw=f(byTotal?'total':'price').value.trim(),n=num(raw);
+  f(byTotal?'price':'total').value=raw&&n>=0&&q>0?r3(byTotal?n/q:n*q):'';
+}
+const expValues=(f,old='')=>{
+  const q=need(f.qty.value,'الكمية لازم تكون أكبر من صفر.'),amount=need(f.total.value,'اكتب سعر الوحدة أو المبلغ الإجمالي.');
+  return{amount,notes:q!==1?`الكمية ${q} × ${r3(num(f.price.value))}`:QTY.test(old)?'':old};
+};
 function binView(){
   const g=D.gone,back=(t,x,key='id')=>!x.voided_at&&RESTORE[t]()?act('restore','↩️ استرجاع',t+':'+x[key],'pri'):'';
   const list=(t,label,val,key)=>g[t].map(x=>[label(x),val?val(x):'',back(t,x,key)]);
